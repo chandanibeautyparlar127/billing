@@ -1,0 +1,1684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smart POS &amp; Barcode Billing</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Camera Barcode Scanner (html5-qrcode) -->
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <!-- Printable Barcode Label Generator (JsBarcode) -->
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+
+    @keyframes scanPulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      100% { box-shadow: 0 0 0 18px rgba(16, 185, 129, 0); }
+    }
+    .scan-flash { animation: scanPulse 0.5s ease-out; }
+
+    /* Thermal 80mm/58mm Receipt & Barcode Label Print Styles */
+    @media print {
+      body * { visibility: hidden !important; }
+      body.print-receipt #thermalReceiptArea,
+      body.print-receipt #thermalReceiptArea * {
+        visibility: visible !important;
+      }
+      body.print-receipt #thermalReceiptArea {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 80mm !important;
+        margin: 0 !important;
+        padding: 4mm !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      body.print-label #barcodePrintArea,
+      body.print-label #barcodePrintArea * {
+        visibility: visible !important;
+      }
+      body.print-label #barcodePrintArea {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        background: #ffffff !important;
+        padding: 10mm !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-100 text-slate-900">
+
+  <!-- =====================================================================
+       1. ROLE-BASED LOGIN SCREEN (ADMIN / EMPLOYEE)
+  ===================================================================== -->
+  <section id="loginScreen" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
+      <!-- Top Brand Header -->
+      <div class="bg-slate-900 text-white px-6 py-6 text-center">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg mb-3">
+          <svg class="w-6 h-6 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 4h2v16H3V4zm4 0h1v16H7V4zm3 0h2v16h-2V4zm4 0h1v16h-1V4zm3 0h2v16h-2V4zm4 0h1v16h-1V4z" />
+          </svg>
+        </div>
+        <h1 id="loginShopName" class="text-xl font-extrabold tracking-tight">Smart POS &amp; Billing</h1>
+        <p class="text-xs text-slate-400 mt-1">Select your role &amp; enter password to continue</p>
+      </div>
+
+      <!-- Login Form Body -->
+      <form id="loginForm" class="p-6 space-y-4">
+        <!-- Role Toggle -->
+        <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl border border-slate-200">
+          <button id="roleEmployeeBtn" type="button"
+            class="py-2.5 rounded-xl text-xs font-extrabold transition bg-indigo-600 text-white shadow-sm">
+            🧾 Employee Login
+          </button>
+          <button id="roleAdminBtn" type="button"
+            class="py-2.5 rounded-xl text-xs font-extrabold transition text-slate-600 hover:text-slate-900">
+            🔐 Admin Login
+          </button>
+        </div>
+
+        <div>
+          <label for="loginPasswordInput" class="block text-xs font-bold text-slate-700 mb-1.5">
+            <span id="loginRoleLabel">Employee</span> Password
+          </label>
+          <input id="loginPasswordInput" type="password" required autocomplete="current-password"
+            placeholder="Enter password..."
+            class="w-full px-4 py-3 rounded-xl bg-slate-50 border border-slate-300 focus:border-indigo-600 focus:bg-white focus:outline-none text-sm font-semibold" />
+        </div>
+
+        <div id="loginErrorMsg" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 text-center"></div>
+
+        <button id="loginSubmitBtn" type="submit"
+          class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 active:scale-[0.99] text-slate-950 font-extrabold text-sm shadow-md shadow-emerald-500/20 transition">
+          Login to Billing Desk →
+        </button>
+
+        <div id="defaultPassHint" class="text-[11px] text-slate-500 text-center bg-slate-50 border border-slate-200 rounded-xl p-2.5 leading-relaxed">
+          Default: <strong class="mono text-slate-700">admin123</strong> / <strong class="mono text-slate-700">emp123</strong><br/>
+          Admin Settings se badal sakte hain
+        </div>
+
+        <div class="flex items-center justify-center gap-2 text-[11px] text-slate-400 pt-1">
+          <span id="loginSyncDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="loginSyncText">Connecting to Firebase...</span>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- =====================================================================
+       2. MAIN APP SHELL (SHOWN AFTER LOGIN)
+  ===================================================================== -->
+  <div id="appShell" class="hidden min-h-screen flex flex-col">
+
+    <!-- TOP HEADER -->
+    <header class="sticky top-0 z-40 bg-slate-900 text-white shadow-lg border-b border-slate-800">
+      <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <!-- Brand + Role Badge -->
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 4h2v16H3V4zm4 0h1v16H7V4zm3 0h2v16h-2V4zm4 0h1v16h-1V4zm3 0h2v16h-2V4zm4 0h1v16h-1V4z" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 id="headerShopName" class="text-sm sm:text-base font-extrabold tracking-tight truncate">Smart POS &amp; Billing</h1>
+              <span id="roleBadge" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                Employee Billing Desk
+              </span>
+            </div>
+            <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+              <span id="syncDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              <span id="syncLabel">Synced</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Navigation Tabs (Role-Specific) -->
+        <nav id="topNavTabs" class="flex items-center gap-1 bg-slate-800/90 p-1 rounded-xl border border-slate-700/80 overflow-x-auto max-w-full">
+          <!-- Populated dynamically based on role -->
+        </nav>
+
+        <!-- Right Controls: Sync & Logout -->
+        <div class="flex items-center gap-2">
+          <button id="headerSyncBtn" type="button" title="Sync with Firebase"
+            class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 transition">
+            ↻ Sync
+          </button>
+          <button id="logoutBtn" type="button"
+            class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-600 border border-rose-500/40 text-xs font-bold text-rose-300 hover:text-white transition">
+            Logout
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-5">
+
+      <!-- ===============================================================
+           VIEW A: POS BILLING DESK (EMPLOYEE & ADMIN)
+      =============================================================== -->
+      <section id="view-pos" class="app-view hidden grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+        <!-- LEFT: SCANNER, SEARCH & PRODUCT GRID (7 cols) -->
+        <div class="lg:col-span-7 space-y-4">
+          <!-- Barcode Scanner & Search Bar -->
+          <div class="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-slate-200 space-y-3">
+            <div class="flex flex-col sm:flex-row gap-2.5">
+              <div class="relative flex-1">
+                <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">🔍</span>
+                <input id="posSearchInput" type="text" autocomplete="off"
+                  placeholder="Scan barcode (USB/BT) or search product name..."
+                  class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 focus:border-indigo-600 focus:bg-white focus:outline-none text-sm font-medium" />
+              </div>
+              <button id="posCamToggleBtn" type="button"
+                class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-sm transition flex items-center justify-center gap-2 shrink-0">
+                <span>📷</span> <span id="posCamBtnText">Camera Scan</span>
+              </button>
+            </div>
+
+            <!-- Live Camera Viewfinder -->
+            <div id="posCamBox" class="hidden rounded-2xl overflow-hidden border-2 border-indigo-500 bg-slate-950">
+              <div class="px-3.5 py-2 bg-slate-900 text-white flex items-center justify-between text-xs">
+                <span class="font-semibold flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  Rear Camera Active — Point at Barcode
+                </span>
+                <button id="posCamCloseBtn" type="button" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-xs font-bold">✕ Close</button>
+              </div>
+              <div id="posQrReader" class="w-full max-w-md mx-auto"></div>
+            </div>
+
+            <!-- Dynamic Category Filter Pills -->
+            <div id="posCategoryPills" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
+          </div>
+
+          <!-- Product Quick Grid -->
+          <div id="posProductGrid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3"></div>
+        </div>
+
+        <!-- RIGHT: LIVE BILLING CART (5 cols) -->
+        <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col lg:sticky lg:top-20 overflow-hidden">
+          <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span>🛒</span>
+              <h2 class="text-sm font-bold tracking-wide">CURRENT BILL</h2>
+              <span id="cartCountBadge" class="px-2 py-0.5 rounded-full bg-emerald-500 text-slate-950 text-[11px] font-extrabold">0</span>
+            </div>
+            <button id="clearCartBtn" type="button" class="text-xs font-semibold text-slate-300 hover:text-rose-400 transition">Clear Cart</button>
+          </div>
+
+          <!-- Cart Items -->
+          <div id="cartItemsList" class="p-3 space-y-2 max-h-[280px] overflow-y-auto divide-y divide-slate-100"></div>
+
+          <!-- Customer, Discount, Totals, Payment -->
+          <div class="p-3.5 bg-slate-50 border-t border-slate-200 space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <input id="custNameInput" type="text" placeholder="Customer Name (Optional)"
+                class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-medium focus:outline-none focus:border-indigo-500" />
+              <input id="custPhoneInput" type="tel" maxlength="10" placeholder="Mobile (10-digit)"
+                class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs mono font-medium focus:outline-none focus:border-indigo-500" />
+            </div>
+
+            <!-- Discount -->
+            <div class="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+              <span class="text-xs font-bold text-slate-600">Discount</span>
+              <div class="flex items-center gap-1.5">
+                <input id="discountInput" type="number" min="0" step="1" value="0"
+                  class="w-20 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-300 text-right text-xs mono font-bold focus:outline-none focus:border-indigo-500" />
+                <div class="flex rounded-lg overflow-hidden border border-slate-300">
+                  <button id="discRsBtn" type="button" class="px-2.5 py-1 text-xs font-bold bg-slate-900 text-white">₹</button>
+                  <button id="discPctBtn" type="button" class="px-2.5 py-1 text-xs font-bold bg-white text-slate-600">%</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Totals Breakdown -->
+            <div class="space-y-1 text-xs text-slate-600 px-1">
+              <div class="flex justify-between">
+                <span>Subtotal (Taxable)</span>
+                <span id="billSubtotal" class="mono font-semibold text-slate-800">₹0.00</span>
+              </div>
+              <div class="flex justify-between">
+                <span>Discount</span>
+                <span id="billDiscount" class="mono font-semibold text-rose-600">-₹0.00</span>
+              </div>
+              <div class="flex justify-between">
+                <span>Total GST</span>
+                <span id="billGst" class="mono font-semibold text-slate-800">₹0.00</span>
+              </div>
+              <div class="pt-2 mt-1 border-t border-slate-300 flex justify-between items-center">
+                <span class="text-sm font-extrabold text-slate-900">GRAND TOTAL</span>
+                <span id="billGrandTotal" class="text-xl font-extrabold mono text-emerald-600">₹0.00</span>
+              </div>
+            </div>
+
+            <!-- Payment Mode Selection -->
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Payment Mode</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button data-pay="Cash" type="button"
+                  class="pay-btn py-2.5 rounded-xl text-xs font-bold border-2 border-emerald-500 bg-emerald-50 text-emerald-800 transition">
+                  💵 Cash
+                </button>
+                <button data-pay="Online Pay (QR)" type="button"
+                  class="pay-btn py-2.5 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition">
+                  📱 Online Pay (QR)
+                </button>
+              </div>
+            </div>
+
+            <!-- Cash Received & Change Calculator -->
+            <div id="cashChangeBox" class="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label for="cashReceivedInput" class="text-xs font-bold text-slate-600">Cash Received (₹)</label>
+                <input id="cashReceivedInput" type="number" min="0" step="1" placeholder="Optional"
+                  class="w-28 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-right text-xs mono font-bold focus:outline-none focus:border-emerald-500" />
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-slate-500">Return Change:</span>
+                <span id="cashChangeVal" class="mono font-extrabold text-indigo-700">₹0.00</span>
+              </div>
+            </div>
+
+            <!-- Online Payment QR Card (Shows Admin's Uploaded QR Image) -->
+            <div id="onlineQrBox" class="hidden p-3.5 rounded-xl bg-white border-2 border-indigo-200 text-center space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-indigo-900">📱 Scan &amp; Pay Online</span>
+                <span id="onlineQrAmount" class="text-sm font-extrabold mono text-emerald-600">₹0.00</span>
+              </div>
+              <div id="onlineQrImageWrap" class="flex flex-col items-center justify-center py-1"></div>
+              <button id="openLargeQrBtn" type="button" class="hidden text-xs font-bold text-indigo-600 hover:underline">
+                🔍 Show Full-Screen QR to Customer
+              </button>
+            </div>
+
+            <!-- Complete Bill & Print -->
+            <button id="completeBillBtn" type="button"
+              class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 active:scale-[0.99] text-slate-950 font-extrabold text-sm shadow-md shadow-emerald-500/25 transition">
+              ✓ COMPLETE BILL &amp; PRINT
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===============================================================
+           VIEW B: EMPLOYEE TODAY'S BILLS (READ-ONLY)
+      =============================================================== -->
+      <section id="view-emp-bills" class="app-view hidden space-y-4">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-800">🧾 Today's Bills (Read-Only)</h2>
+              <p class="text-[11px] text-slate-500">View or reprint today's customer receipts</p>
+            </div>
+            <span id="empTodayCount" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold mono">0 Bills</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-2.5">Bill #</th>
+                  <th class="px-3 py-2.5">Time</th>
+                  <th class="px-3 py-2.5">Customer</th>
+                  <th class="px-3 py-2.5">Payment</th>
+                  <th class="px-3 py-2.5">Total</th>
+                  <th class="px-4 py-2.5 text-right">Receipt</th>
+                </tr>
+              </thead>
+              <tbody id="empBillsTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===============================================================
+           VIEW C: ADMIN INVENTORY & PRODUCTS
+      =============================================================== -->
+      <section id="view-inventory" class="app-view hidden space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- Add / Edit Product Form -->
+          <div class="lg:col-span-4 bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200">
+            <div class="flex items-center justify-between mb-3">
+              <h2 id="invFormTitle" class="text-sm font-extrabold uppercase tracking-wider text-slate-800">➕ Add New Product</h2>
+              <button id="cancelEditBtn" type="button" class="hidden text-xs font-bold text-rose-600 hover:underline">Cancel Edit</button>
+            </div>
+
+            <form id="productForm" class="space-y-3">
+              <input id="prodEditId" type="hidden" />
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Barcode</label>
+                <div class="flex gap-1.5">
+                  <input id="prodBarcode" type="text" required placeholder="Scan or generate..."
+                    class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs mono font-bold focus:outline-none focus:border-indigo-500" />
+                  <button id="invScanBtn" type="button" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">📷 Scan</button>
+                  <button id="genBarcodeBtn" type="button" title="Auto-Generate Barcode"
+                    class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-bold">🎲</button>
+                </div>
+                <div id="invCamBox" class="hidden mt-2 rounded-xl overflow-hidden border border-indigo-500 bg-slate-950">
+                  <div class="px-2.5 py-1.5 bg-slate-900 text-white flex justify-between items-center text-[11px]">
+                    <span>Scan Product Barcode</span>
+                    <button id="invCamCloseBtn" type="button" class="text-rose-400 font-bold">✕</button>
+                  </div>
+                  <div id="invQrReader" class="w-full"></div>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Product Name</label>
+                <input id="prodName" type="text" required placeholder="e.g., Dove Soap 100g"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-medium focus:outline-none focus:border-indigo-500" />
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Category</label>
+                  <input id="prodCategory" type="text" required placeholder="e.g., Grocery, Cosmetics"
+                    class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-medium focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">GST %</label>
+                  <select id="prodGst" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs mono font-semibold focus:outline-none focus:border-indigo-500">
+                    <option value="0">0%</option>
+                    <option value="5">5%</option>
+                    <option value="12">12%</option>
+                    <option value="18" selected>18%</option>
+                    <option value="28">28%</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Sell Price (₹)</label>
+                  <input id="prodPrice" type="number" min="0.5" step="0.01" required placeholder="199"
+                    class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs mono font-bold focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">MRP (₹)</label>
+                  <input id="prodMrp" type="number" min="0.5" step="0.01" required placeholder="220"
+                    class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs mono font-bold focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-600 mb-1">Stock</label>
+                  <input id="prodStock" type="number" min="0" step="1" required placeholder="25"
+                    class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs mono font-bold focus:outline-none focus:border-indigo-500" />
+                </div>
+              </div>
+
+              <button type="submit"
+                class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition">
+                💾 Save Product
+              </button>
+            </form>
+          </div>
+
+          <!-- Inventory Table -->
+          <div class="lg:col-span-8 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-extrabold text-slate-800">Inventory (<span id="invTotalCount">0</span>)</h2>
+              <input id="invSearchInput" type="text" placeholder="Search name or barcode..."
+                class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs w-full sm:w-56 focus:outline-none focus:border-indigo-500" />
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
+                  <tr>
+                    <th class="px-3.5 py-2.5">Product</th>
+                    <th class="px-3 py-2.5">Barcode</th>
+                    <th class="px-3 py-2.5">Price / MRP</th>
+                    <th class="px-3 py-2.5">GST</th>
+                    <th class="px-3 py-2.5">Stock</th>
+                    <th class="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="inventoryTableBody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===============================================================
+           VIEW D: ADMIN SALES & REPORTS
+      =============================================================== -->
+      <section id="view-reports" class="app-view hidden space-y-4">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Today's Sales</div>
+            <div id="kpiTodaySales" class="text-2xl font-extrabold mono text-emerald-600 mt-1">₹0.00</div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Total Bills</div>
+            <div id="kpiTotalBills" class="text-2xl font-extrabold mono text-slate-900 mt-1">0</div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Cash vs Online</div>
+            <div id="kpiPaySplit" class="text-xs sm:text-sm font-extrabold mono text-indigo-700 mt-2">Cash ₹0 | Online ₹0</div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Products / Low Stock</div>
+            <div id="kpiStockInfo" class="text-xl font-extrabold mono text-rose-600 mt-1">0 / 0</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-extrabold text-slate-800">Complete Bill History</h2>
+            <input id="salesSearchInput" type="text" placeholder="Search Bill # or Customer..."
+              class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs w-full sm:w-56 focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-100 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-2.5">Bill #</th>
+                  <th class="px-3 py-2.5">Date &amp; Time</th>
+                  <th class="px-3 py-2.5">Customer</th>
+                  <th class="px-3 py-2.5">Payment</th>
+                  <th class="px-3 py-2.5">Total</th>
+                  <th class="px-4 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminBillsTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===============================================================
+           VIEW E: ADMIN SETTINGS, PAYMENT QR & PASSWORDS
+      =============================================================== -->
+      <section id="view-settings" class="app-view hidden max-w-3xl mx-auto space-y-4">
+        <!-- Shop Details -->
+        <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-2">🏪 Shop Details</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Shop Name</label>
+              <input id="setShopName" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm font-semibold" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Phone Number</label>
+              <input id="setShopPhone" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm mono" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold text-slate-600 mb-1">Address</label>
+              <input id="setShopAddress" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">GSTIN (Optional)</label>
+              <input id="setShopGstin" type="text" placeholder="Optional" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm mono uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Receipt Footer Note</label>
+              <input id="setFooterNote" type="text" placeholder="Thank you! Visit Again" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Online Payment QR Code Image Upload -->
+        <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-2">📱 Online Payment QR Scanner Image</h2>
+          <p class="text-xs text-slate-500">Upload your shop's PhonePe / GPay / Paytm / BharatPe QR code image. It is automatically compressed and synced to Firebase so Employees can show it to customers during Online Pay.</p>
+          <div class="flex flex-col sm:flex-row items-center gap-4">
+            <div id="settingsQrPreviewBox" class="w-40 h-40 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+              <span class="text-xs text-slate-400 text-center px-2">No QR Image Uploaded</span>
+            </div>
+            <div class="space-y-2.5 flex-1 w-full">
+              <input id="qrFileInput" type="file" accept="image/*"
+                class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer" />
+              <button id="removeQrBtn" type="button" class="hidden px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">
+                ✕ Remove QR Image
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Security & Passwords -->
+        <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
+          <h2 class="text-sm font-extrabold uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-2">🔐 Security &amp; Passwords</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Admin Password</label>
+              <input id="setAdminPass" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm mono font-bold" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Employee Password</label>
+              <input id="setEmpPass" type="text" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-sm mono font-bold" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Firebase Info & Save Button -->
+        <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-extrabold text-slate-800">☁️ Connected Firebase Realtime Database</div>
+              <div id="firebaseUrlDisplay" class="text-[11px] mono text-indigo-600 break-all mt-0.5"></div>
+            </div>
+            <button id="forceSyncBtn" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold">
+              ↻ Force Sync Now
+            </button>
+          </div>
+          <button id="saveSettingsBtn" type="button"
+            class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-sm shadow-md transition">
+            💾 Save All Settings to Cloud
+          </button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- =====================================================================
+       MODALS: RECEIPT, BARCODE LABEL, LARGE QR, DELETE CONFIRM
+  ===================================================================== -->
+  <!-- 1. 80mm Thermal Receipt Modal -->
+  <div id="receiptModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden my-auto">
+      <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+        <span class="text-sm font-bold">🧾 Thermal Receipt (80mm)</span>
+        <button id="closeReceiptBtn" type="button" class="text-slate-400 hover:text-white font-bold">✕</button>
+      </div>
+      <div class="p-4 bg-slate-100 max-h-[65vh] overflow-y-auto flex justify-center">
+        <div id="thermalReceiptArea" class="w-[300px] bg-white p-4 shadow-md border border-slate-200 text-slate-900 mono text-[11px] leading-snug"></div>
+      </div>
+      <div class="p-3.5 bg-white border-t border-slate-200 grid grid-cols-3 gap-2">
+        <button id="printReceiptBtn" type="button" class="py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs">🖨 Print Receipt</button>
+        <button id="whatsappBtn" type="button" class="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-xs">💬 WhatsApp</button>
+        <button id="nextCustomerBtn" type="button" class="py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs">Next Customer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Printable Barcode Label Modal -->
+  <div id="barcodeModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+        <span class="text-sm font-bold">🏷 Print Barcode Label</span>
+        <button id="closeBarcodeBtn" type="button" class="text-slate-400 hover:text-white font-bold">✕</button>
+      </div>
+      <div id="barcodePrintArea" class="p-6 flex flex-col items-center justify-center text-center bg-white">
+        <div id="labelShopName" class="text-[11px] font-bold uppercase text-slate-500"></div>
+        <div id="labelProdName" class="text-sm font-extrabold text-slate-900 mt-0.5"></div>
+        <svg id="labelBarcodeSvg" class="my-2 max-w-full"></svg>
+        <div class="flex items-center gap-3 text-xs mono font-bold">
+          <span id="labelMrp" class="line-through text-slate-400"></span>
+          <span id="labelPrice" class="text-base text-slate-950"></span>
+        </div>
+      </div>
+      <div class="p-3.5 bg-slate-50 border-t border-slate-200 flex gap-2">
+        <button id="printLabelBtn" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs">🖨 Print Label</button>
+        <button id="closeBarcodeBtn2" type="button" class="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Full-Screen Customer QR Modal -->
+  <div id="largeQrModal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl space-y-3">
+      <div id="largeQrShop" class="text-sm font-extrabold text-slate-900"></div>
+      <div id="largeQrAmt" class="text-3xl font-extrabold mono text-emerald-600">₹0.00</div>
+      <img id="largeQrImg" alt="Payment QR" class="w-64 h-64 mx-auto object-contain rounded-2xl border border-slate-200 p-2 bg-white" />
+      <p class="text-xs text-slate-500">Scan with GPay, PhonePe, Paytm or any UPI App</p>
+      <button id="closeLargeQrBtn" type="button" class="w-full py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs">Close</button>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. PRE-CONNECTED FIREBASE REALTIME DATABASE CONFIG
+    // =========================================================================
+    const FIREBASE_DB_URL = "https://schoolsurajai-default-rtdb.firebaseio.com";
+    const FB_ROOT = `${FIREBASE_DB_URL}/smart_pos_app`;
+
+    const LOCAL_KEYS = {
+      products: "smartpos_v2_products",
+      bills: "smartpos_v2_bills",
+      settings: "smartpos_v2_settings"
+    };
+
+    const DEFAULT_SETTINGS = {
+      shopName: "My Smart Shop",
+      address: "Main Market Road",
+      phone: "",
+      gstin: "",
+      footerNote: "Thank you for shopping! Visit Again.",
+      adminPassword: "admin123",
+      employeePassword: "emp123",
+      paymentQrImage: ""
+    };
+
+    // =========================================================================
+    // 2. APPLICATION STATE (ZERO DUMMY DATA)
+    // =========================================================================
+    let products = [];
+    let bills = [];
+    let settings = { ...DEFAULT_SETTINGS };
+    let currentRole = null; // 'admin' | 'employee'
+    let loginRoleChoice = "employee";
+
+    let cart = [];
+    let activeCategory = "All";
+    let paymentMode = "Cash";
+    let discountType = "rs";
+    let activeReceiptBill = null;
+
+    let posScanner = null;
+    let invScanner = null;
+    let lastScannedCode = "";
+    let lastScannedAt = 0;
+
+    // =========================================================================
+    // 3. AUDIO BEEP & TOAST UTILITIES
+    // =========================================================================
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+
+    function playBeep(ok = true) {
+      try {
+        if (!audioCtx && AudioCtx) audioCtx = new AudioCtx();
+        if (!audioCtx) return;
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = ok ? "sine" : "sawtooth";
+        osc.frequency.setValueAtTime(ok ? 1320 : 300, now);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + (ok ? 0.11 : 0.22));
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(now); osc.stop(now + (ok ? 0.12 : 0.24));
+      } catch (e) {}
+    }
+
+    function showToast(msg, type = "success") {
+      const wrap = document.getElementById("toastContainer");
+      const el = document.createElement("div");
+      const cls = type === "error" ? "bg-rose-600 text-white" : type === "info" ? "bg-slate-900 text-white" : "bg-emerald-600 text-white";
+      el.className = `px-4 py-2.5 rounded-xl text-xs font-bold shadow-xl transition-opacity duration-200 ${cls}`;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => { el.style.opacity = "0"; setTimeout(() => el.remove(), 220); }, 2500);
+    }
+
+    function formatINR(n) {
+      return "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function setSyncStatus(state, text) {
+      const dot = document.getElementById("syncDot");
+      const lbl = document.getElementById("syncLabel");
+      const lDot = document.getElementById("loginSyncDot");
+      const lTxt = document.getElementById("loginSyncText");
+      const color = state === "ok" ? "bg-emerald-400" : state === "busy" ? "bg-amber-400 animate-pulse" : "bg-rose-500";
+      if (dot) dot.className = `w-1.5 h-1.5 rounded-full ${color}`;
+      if (lbl) lbl.textContent = text;
+      if (lDot) lDot.className = `w-2 h-2 rounded-full ${color}`;
+      if (lTxt) lTxt.textContent = text;
+    }
+
+    // =========================================================================
+    // 4. FIREBASE REALTIME DATABASE & LOCALSTORAGE SYNC
+    // =========================================================================
+    function saveLocal() {
+      try {
+        localStorage.setItem(LOCAL_KEYS.products, JSON.stringify(products));
+        localStorage.setItem(LOCAL_KEYS.bills, JSON.stringify(bills));
+        localStorage.setItem(LOCAL_KEYS.settings, JSON.stringify(settings));
+      } catch (e) {}
+    }
+
+    function loadLocal() {
+      try {
+        const p = JSON.parse(localStorage.getItem(LOCAL_KEYS.products) || "[]");
+        const b = JSON.parse(localStorage.getItem(LOCAL_KEYS.bills) || "[]");
+        const s = JSON.parse(localStorage.getItem(LOCAL_KEYS.settings) || "null");
+        products = Array.isArray(p) ? p : [];
+        bills = Array.isArray(b) ? b : [];
+        settings = s ? { ...DEFAULT_SETTINGS, ...s } : { ...DEFAULT_SETTINGS };
+      } catch (e) {
+        products = []; bills = []; settings = { ...DEFAULT_SETTINGS };
+      }
+    }
+
+    async function pushNode(nodeName, data) {
+      saveLocal();
+      setSyncStatus("busy", "Syncing...");
+      try {
+        const res = await fetch(`${FB_ROOT}/${nodeName}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data)
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        setSyncStatus("ok", "Cloud Synced");
+      } catch (e) {
+        setSyncStatus("err", "Offline (Saved Locally)");
+      }
+    }
+
+    async function pullAllFromFirebase(silent = true) {
+      setSyncStatus("busy", "Syncing Firebase...");
+      try {
+        const [pRes, bRes, sRes] = await Promise.all([
+          fetch(`${FB_ROOT}/products.json`),
+          fetch(`${FB_ROOT}/bills.json`),
+          fetch(`${FB_ROOT}/settings.json`)
+        ]);
+        if (!pRes.ok || !bRes.ok || !sRes.ok) throw new Error("Firebase fetch error");
+
+        const pData = await pRes.json();
+        const bData = await bRes.json();
+        const sData = await sRes.json();
+
+        products = Array.isArray(pData) ? pData.filter(Boolean) : (pData ? Object.values(pData) : []);
+        bills = Array.isArray(bData) ? bData.filter(Boolean) : (bData ? Object.values(bData) : []);
+        if (sData && typeof sData === "object") {
+          settings = { ...DEFAULT_SETTINGS, ...sData };
+        }
+        saveLocal();
+        setSyncStatus("ok", "Firebase Connected");
+        updateBrandText();
+        if (currentRole) renderCurrentApp();
+        if (!silent) showToast("Synced latest data from Firebase!");
+      } catch (e) {
+        setSyncStatus("err", "Offline Mode (Local)");
+        if (!silent) showToast("Offline — using local data", "info");
+      }
+    }
+
+    function updateBrandText() {
+      const name = settings.shopName || "Smart POS & Billing";
+      document.getElementById("loginShopName").textContent = name;
+      document.getElementById("headerShopName").textContent = name;
+      const isDefault = settings.adminPassword === "admin123" && settings.employeePassword === "emp123";
+      document.getElementById("defaultPassHint").classList.toggle("hidden", !isDefault);
+    }
+
+    // =========================================================================
+    // 5. ROLE-BASED LOGIN & NAVIGATION
+    // =========================================================================
+    const roleEmpBtn = document.getElementById("roleEmployeeBtn");
+    const roleAdmBtn = document.getElementById("roleAdminBtn");
+
+    function setLoginRole(role) {
+      loginRoleChoice = role;
+      document.getElementById("loginRoleLabel").textContent = role === "admin" ? "Admin" : "Employee";
+      document.getElementById("loginSubmitBtn").textContent = role === "admin" ? "Login to Admin Panel →" : "Login to Billing Desk →";
+      document.getElementById("loginErrorMsg").classList.add("hidden");
+
+      if (role === "employee") {
+        roleEmpBtn.className = "py-2.5 rounded-xl text-xs font-extrabold transition bg-indigo-600 text-white shadow-sm";
+        roleAdmBtn.className = "py-2.5 rounded-xl text-xs font-extrabold transition text-slate-600 hover:text-slate-900";
+      } else {
+        roleAdmBtn.className = "py-2.5 rounded-xl text-xs font-extrabold transition bg-slate-900 text-white shadow-sm";
+        roleEmpBtn.className = "py-2.5 rounded-xl text-xs font-extrabold transition text-slate-600 hover:text-slate-900";
+      }
+    }
+
+    roleEmpBtn.addEventListener("click", () => setLoginRole("employee"));
+    roleAdmBtn.addEventListener("click", () => setLoginRole("admin"));
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const entered = document.getElementById("loginPasswordInput").value;
+      const expected = loginRoleChoice === "admin" ? (settings.adminPassword || "admin123") : (settings.employeePassword || "emp123");
+      const errBox = document.getElementById("loginErrorMsg");
+
+      if (entered !== expected) {
+        errBox.textContent = "Galat password! Dobara try karein.";
+        errBox.classList.remove("hidden");
+        playBeep(false);
+        return;
+      }
+
+      errBox.classList.add("hidden");
+      document.getElementById("loginPasswordInput").value = "";
+      currentRole = loginRoleChoice;
+      document.getElementById("loginScreen").classList.add("hidden");
+      document.getElementById("appShell").classList.remove("hidden");
+
+      buildRoleNavigation();
+      await pullAllFromFirebase(true);
+      showToast(`Logged in as ${currentRole === "admin" ? "Admin" : "Employee"}`);
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await stopAllCameras();
+      currentRole = null;
+      cart = [];
+      document.getElementById("appShell").classList.add("hidden");
+      document.getElementById("loginScreen").classList.remove("hidden");
+    });
+
+    document.getElementById("headerSyncBtn").addEventListener("click", () => pullAllFromFirebase(false));
+
+    function buildRoleNavigation() {
+      const nav = document.getElementById("topNavTabs");
+      const badge = document.getElementById("roleBadge");
+      nav.innerHTML = "";
+
+      const tabs = currentRole === "admin"
+        ? [
+            { id: "inventory", label: "📦 Inventory" },
+            { id: "pos",       label: "🧾 Billing (POS)" },
+            { id: "reports",   label: "📊 Sales & Reports" },
+            { id: "settings",  label: "⚙ Settings & QR" }
+          ]
+        : [
+            { id: "pos",       label: "🧾 Billing Desk" },
+            { id: "emp-bills", label: "📋 Today's Bills" }
+          ];
+
+      badge.textContent = currentRole === "admin" ? "🔐 Admin Panel" : "🧾 Employee Billing Desk";
+      badge.className = currentRole === "admin"
+        ? "px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+        : "px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30";
+
+      tabs.forEach((t, i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.view = t.id;
+        btn.className = "role-tab px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition " +
+          (i === 0 ? "bg-emerald-500 text-slate-950 shadow-sm" : "text-slate-300 hover:text-white");
+        btn.textContent = t.label;
+        btn.addEventListener("click", () => switchView(t.id));
+        nav.appendChild(btn);
+      });
+
+      switchView(tabs[0].id);
+    }
+
+    async function switchView(viewId) {
+      await stopAllCameras();
+      document.querySelectorAll(".app-view").forEach(v => v.classList.add("hidden"));
+      const target = document.getElementById(`view-${viewId}`);
+      if (target) target.classList.remove("hidden");
+
+      document.querySelectorAll(".role-tab").forEach(b => {
+        const active = b.dataset.view === viewId;
+        b.className = active
+          ? "role-tab px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition bg-emerald-500 text-slate-950 shadow-sm"
+          : "role-tab px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition text-slate-300 hover:text-white";
+      });
+
+      renderCurrentApp();
+    }
+
+    function renderCurrentApp() {
+      renderPosCategories();
+      renderPosGrid();
+      renderCart();
+      if (currentRole === "employee") renderEmployeeTodayBills();
+      if (currentRole === "admin") {
+        renderInventoryTable();
+        renderAdminReports();
+        populateSettingsForm();
+      }
+    }
+
+    // =========================================================================
+    // 6. CAMERA BARCODE SCANNER MANAGEMENT
+    // =========================================================================
+    async function stopAllCameras() {
+      if (posScanner) {
+        try { await posScanner.stop(); posScanner.clear(); } catch (e) {}
+        posScanner = null;
+        document.getElementById("posCamBox").classList.add("hidden");
+        document.getElementById("posCamBtnText").textContent = "Camera Scan";
+      }
+      if (invScanner) {
+        try { await invScanner.stop(); invScanner.clear(); } catch (e) {}
+        invScanner = null;
+        document.getElementById("invCamBox").classList.add("hidden");
+      }
+    }
+
+    function handlePosBarcode(code) {
+      const clean = String(code || "").trim();
+      if (!clean) return;
+      const now = Date.now();
+      if (clean === lastScannedCode && now - lastScannedAt < 1400) return;
+      lastScannedCode = clean;
+      lastScannedAt = now;
+
+      const prod = products.find(p => p.barcode === clean);
+      if (prod) {
+        addToCart(prod.id);
+        playBeep(true);
+        const box = document.getElementById("posCamBox");
+        box.classList.remove("scan-flash"); void box.offsetWidth; box.classList.add("scan-flash");
+        showToast(`✓ Added: ${prod.name}`);
+      } else {
+        playBeep(false);
+        showToast(`Barcode "${clean}" not found in inventory`, "error");
+      }
+    }
+
+    document.getElementById("posCamToggleBtn").addEventListener("click", async () => {
+      if (posScanner) { await stopAllCameras(); return; }
+      if (typeof Html5Qrcode === "undefined") { showToast("Scanner library not loaded", "error"); return; }
+      document.getElementById("posCamBox").classList.remove("hidden");
+      document.getElementById("posCamBtnText").textContent = "Stop Camera";
+      posScanner = new Html5Qrcode("posQrReader");
+      try {
+        await posScanner.start(
+          { facingMode: "environment" },
+          { fps: 12, qrbox: { width: 240, height: 130 } },
+          (decoded) => handlePosBarcode(decoded),
+          () => {}
+        );
+      } catch (e) {
+        showToast("Camera permission denied or HTTPS required.", "error");
+        await stopAllCameras();
+      }
+    });
+    document.getElementById("posCamCloseBtn").addEventListener("click", stopAllCameras);
+
+    // Hardware USB/BT Barcode Gun + Live Search
+    const posSearchInput = document.getElementById("posSearchInput");
+    posSearchInput.addEventListener("input", renderPosGrid);
+    posSearchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const val = posSearchInput.value.trim();
+        if (!val) return;
+        const exact = products.find(p => p.barcode === val);
+        if (exact) {
+          lastScannedCode = "";
+          handlePosBarcode(exact.barcode);
+          posSearchInput.value = "";
+          renderPosGrid();
+        } else {
+          playBeep(false);
+          showToast(`No product with barcode "${val}"`, "error");
+        }
+      }
+    });
+
+    // =========================================================================
+    // 7. POS PRODUCT GRID, CART, PAYMENT QR & RECEIPT
+    // =========================================================================
+    function renderPosCategories() {
+      const wrap = document.getElementById("posCategoryPills");
+      const uniqueCats = [...new Set(products.map(p => p.category).filter(Boolean))];
+      if (!uniqueCats.length) { wrap.innerHTML = ""; return; }
+      const cats = ["All", ...uniqueCats];
+      if (!cats.includes(activeCategory)) activeCategory = "All";
+
+      wrap.innerHTML = "";
+      cats.forEach(c => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = c === activeCategory
+          ? "px-3 py-1.5 rounded-full text-xs font-bold bg-slate-900 text-white whitespace-nowrap"
+          : "px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 whitespace-nowrap";
+        btn.textContent = c;
+        btn.addEventListener("click", () => { activeCategory = c; renderPosCategories(); renderPosGrid(); });
+        wrap.appendChild(btn);
+      });
+    }
+
+    function renderPosGrid() {
+      const grid = document.getElementById("posProductGrid");
+      const q = posSearchInput.value.trim().toLowerCase();
+
+      if (!products.length) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl p-10 text-center border border-dashed border-slate-300 space-y-2">
+            <div class="text-4xl">📦</div>
+            <div class="text-sm font-extrabold text-slate-800">Abhi koi product add nahi hai</div>
+            <p class="text-xs text-slate-500">${currentRole === "admin" ? "Inventory tab mein jaakar apna pehla product add karein." : "Admin se products add karne ke liye kahein."}</p>
+            ${currentRole === "admin" ? `<button type="button" onclick="switchView('inventory')" class="mt-2 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">+ Add First Product</button>` : ""}
+          </div>`;
+        return;
+      }
+
+      const filtered = products.filter(p => {
+        if (activeCategory !== "All" && p.category !== activeCategory) return false;
+        if (q && !p.name.toLowerCase().includes(q) && !p.barcode.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      grid.innerHTML = "";
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="col-span-full bg-white rounded-2xl p-8 text-center text-xs text-slate-400 border border-slate-200">No matching products found.</div>`;
+        return;
+      }
+
+      filtered.forEach(p => {
+        const out = p.stock <= 0;
+        const low = p.stock > 0 && p.stock <= 5;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.disabled = out;
+        card.className = `text-left bg-white rounded-2xl p-3 border transition flex flex-col justify-between gap-2 ${
+          out ? "border-slate-200 opacity-50 cursor-not-allowed" : "border-slate-200 hover:border-indigo-500 hover:shadow-md active:scale-[0.98]"
+        }`;
+        const stockCls = out ? "bg-slate-200 text-slate-600" : low ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700";
+        card.innerHTML = `
+          <div>
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <span class="text-[10px] font-bold uppercase text-indigo-600 truncate">${p.category || "Item"}</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${stockCls}">${out ? "Out" : "Qty " + p.stock}</span>
+            </div>
+            <div class="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">${p.name}</div>
+            <div class="text-[10px] mono text-slate-400 mt-1 truncate">${p.barcode}</div>
+          </div>
+          <div class="flex items-baseline justify-between pt-1.5 border-t border-slate-100">
+            <span class="text-sm font-extrabold mono text-slate-900">₹${p.price}</span>
+            <span class="text-[10px] mono text-slate-400">GST ${p.gst}%</span>
+          </div>
+        `;
+        card.addEventListener("click", () => { addToCart(p.id); playBeep(true); });
+        grid.appendChild(card);
+      });
+    }
+
+    function addToCart(prodId) {
+      const prod = products.find(p => p.id === prodId);
+      if (!prod) return;
+      const item = cart.find(c => c.id === prodId);
+      const curQty = item ? item.qty : 0;
+      if (curQty + 1 > prod.stock) {
+        showToast(`Sirf ${prod.stock} stock bacha hai (${prod.name})`, "error");
+        return;
+      }
+      if (item) item.qty += 1;
+      else cart.push({ id: prod.id, barcode: prod.barcode, name: prod.name, price: prod.price, gst: prod.gst, qty: 1 });
+      renderCart();
+    }
+
+    function updateCartQty(prodId, delta) {
+      const idx = cart.findIndex(c => c.id === prodId);
+      if (idx === -1) return;
+      const prod = products.find(p => p.id === prodId);
+      const next = cart[idx].qty + delta;
+      if (next <= 0) cart.splice(idx, 1);
+      else if (prod && next > prod.stock) { showToast(`Max stock: ${prod.stock}`, "error"); return; }
+      else cart[idx].qty = next;
+      renderCart();
+    }
+
+    function computeTotals() {
+      let gross = 0;
+      cart.forEach(i => { gross += i.price * i.qty; });
+      const rawDisc = Math.max(0, parseFloat(document.getElementById("discountInput").value) || 0);
+      const discountAmt = discountType === "pct"
+        ? Math.min(gross, gross * (Math.min(100, rawDisc) / 100))
+        : Math.min(gross, rawDisc);
+      const ratio = gross > 0 ? (gross - discountAmt) / gross : 1;
+
+      let taxableTotal = 0, totalGst = 0;
+      cart.forEach(i => {
+        const line = i.price * i.qty * ratio;
+        const base = line / (1 + (i.gst || 0) / 100);
+        taxableTotal += base;
+        totalGst += (line - base);
+      });
+      return { taxableTotal, discountAmt, totalGst, grandTotal: Math.max(0, gross - discountAmt) };
+    }
+
+    function renderCart() {
+      const list = document.getElementById("cartItemsList");
+      document.getElementById("cartCountBadge").textContent = String(cart.reduce((s, i) => s + i.qty, 0));
+
+      if (!cart.length) {
+        list.innerHTML = `<div class="py-8 text-center text-slate-400 text-xs">🛒 Cart khaali hai — barcode scan karein ya product tap karein</div>`;
+      } else {
+        list.innerHTML = "";
+        cart.forEach(i => {
+          const row = document.createElement("div");
+          row.className = "pt-2 first:pt-0 flex items-center justify-between gap-2";
+          row.innerHTML = `
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-bold text-slate-900 truncate">${i.name}</div>
+              <div class="text-[11px] mono text-slate-500">₹${i.price} × ${i.qty} = <strong class="text-slate-800">₹${(i.price * i.qty).toFixed(2)}</strong></div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" class="dec w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">-</button>
+              <span class="w-6 text-center text-xs mono font-bold">${i.qty}</span>
+              <button type="button" class="inc w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">+</button>
+              <button type="button" class="rem ml-1 w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold">✕</button>
+            </div>
+          `;
+          row.querySelector(".dec").addEventListener("click", () => updateCartQty(i.id, -1));
+          row.querySelector(".inc").addEventListener("click", () => updateCartQty(i.id, 1));
+          row.querySelector(".rem").addEventListener("click", () => updateCartQty(i.id, -i.qty));
+          list.appendChild(row);
+        });
+      }
+
+      const t = computeTotals();
+      document.getElementById("billSubtotal").textContent = formatINR(t.taxableTotal);
+      document.getElementById("billDiscount").textContent = "-" + formatINR(t.discountAmt);
+      document.getElementById("billGst").textContent = formatINR(t.totalGst);
+      document.getElementById("billGrandTotal").textContent = formatINR(t.grandTotal);
+
+      // Update Cash Change
+      const cashRec = parseFloat(document.getElementById("cashReceivedInput").value) || 0;
+      const change = Math.max(0, cashRec - t.grandTotal);
+      document.getElementById("cashChangeVal").textContent = formatINR(change);
+
+      // Update Online QR Box
+      const cashBox = document.getElementById("cashChangeBox");
+      const qrBox = document.getElementById("onlineQrBox");
+      if (paymentMode === "Cash") {
+        cashBox.classList.remove("hidden");
+        qrBox.classList.add("hidden");
+      } else {
+        cashBox.classList.add("hidden");
+        qrBox.classList.remove("hidden");
+        document.getElementById("onlineQrAmount").textContent = formatINR(t.grandTotal);
+        const wrap = document.getElementById("onlineQrImageWrap");
+        const largeBtn = document.getElementById("openLargeQrBtn");
+        if (settings.paymentQrImage) {
+          wrap.innerHTML = `<img src="${settings.paymentQrImage}" alt="Shop Payment QR" class="w-44 h-44 object-contain rounded-xl border border-slate-200 p-1 bg-white" />`;
+          largeBtn.classList.remove("hidden");
+        } else {
+          wrap.innerHTML = `<div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">Admin ne abhi Payment QR image upload nahi kiya hai. Admin Settings → Payment QR mein upload karein.</div>`;
+          largeBtn.classList.add("hidden");
+        }
+      }
+    }
+
+    document.getElementById("discountInput").addEventListener("input", renderCart);
+    document.getElementById("cashReceivedInput").addEventListener("input", renderCart);
+    document.getElementById("clearCartBtn").addEventListener("click", () => { cart = []; document.getElementById("discountInput").value = "0"; renderCart(); });
+
+    document.getElementById("discRsBtn").addEventListener("click", () => {
+      discountType = "rs";
+      document.getElementById("discRsBtn").className = "px-2.5 py-1 text-xs font-bold bg-slate-900 text-white";
+      document.getElementById("discPctBtn").className = "px-2.5 py-1 text-xs font-bold bg-white text-slate-600";
+      renderCart();
+    });
+    document.getElementById("discPctBtn").addEventListener("click", () => {
+      discountType = "pct";
+      document.getElementById("discPctBtn").className = "px-2.5 py-1 text-xs font-bold bg-slate-900 text-white";
+      document.getElementById("discRsBtn").className = "px-2.5 py-1 text-xs font-bold bg-white text-slate-600";
+      renderCart();
+    });
+
+    document.querySelectorAll(".pay-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        paymentMode = btn.dataset.pay;
+        document.querySelectorAll(".pay-btn").forEach(b => {
+          const act = b.dataset.pay === paymentMode;
+          b.className = act
+            ? "pay-btn py-2.5 rounded-xl text-xs font-bold border-2 border-emerald-500 bg-emerald-50 text-emerald-800 transition"
+            : "pay-btn py-2.5 rounded-xl text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition";
+        });
+        renderCart();
+      });
+    });
+
+    document.getElementById("openLargeQrBtn").addEventListener("click", () => {
+      if (!settings.paymentQrImage) return;
+      const t = computeTotals();
+      document.getElementById("largeQrShop").textContent = settings.shopName || "Pay Online";
+      document.getElementById("largeQrAmt").textContent = formatINR(t.grandTotal);
+      document.getElementById("largeQrImg").src = settings.paymentQrImage;
+      document.getElementById("largeQrModal").classList.remove("hidden");
+    });
+    document.getElementById("closeLargeQrBtn").addEventListener("click", () => document.getElementById("largeQrModal").classList.add("hidden"));
+
+    // Complete Bill & Deduct Stock
+    document.getElementById("completeBillBtn").addEventListener("click", async () => {
+      if (!cart.length) { showToast("Pehle cart mein product add karein!", "error"); return; }
+      const t = computeTotals();
+      const now = new Date();
+      const invNo = "INV-" + (1001 + bills.length);
+
+      const bill = {
+        invoiceNo: invNo,
+        dateISO: now.toISOString(),
+        dateDisplay: now.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+        customerName: document.getElementById("custNameInput").value.trim() || "Walk-in Customer",
+        customerPhone: document.getElementById("custPhoneInput").value.trim(),
+        paymentMode,
+        billedBy: currentRole === "admin" ? "Admin" : "Employee",
+        items: structuredClone(cart),
+        ...t
+      };
+
+      cart.forEach(ci => {
+        const p = products.find(x => x.id === ci.id);
+        if (p) p.stock = Math.max(0, p.stock - ci.qty);
+      });
+
+      bills.unshift(bill);
+      cart = [];
+      document.getElementById("discountInput").value = "0";
+      document.getElementById("cashReceivedInput").value = "";
+      document.getElementById("custNameInput").value = "";
+      document.getElementById("custPhoneInput").value = "";
+
+      await Promise.all([pushNode("products", products), pushNode("bills", bills)]);
+      renderCurrentApp();
+      openReceiptModal(bill);
+      showToast(`Bill ${invNo} saved!`);
+    });
+
+    function openReceiptModal(b) {
+      activeReceiptBill = b;
+      const area = document.getElementById("thermalReceiptArea");
+      const rows = (b.items || []).map(i => `
+        <tr class="border-b border-dashed border-slate-200">
+          <td class="py-1 pr-1">${i.name}<div class="text-[9px] text-slate-500">GST ${i.gst}%</div></td>
+          <td class="py-1 text-center">${i.qty}</td>
+          <td class="py-1 text-right">${(i.price * i.qty).toFixed(2)}</td>
+        </tr>
+      `).join("");
+
+      area.innerHTML = `
+        <div class="text-center border-b border-dashed border-slate-400 pb-2 mb-2">
+          <div class="text-sm font-extrabold uppercase">${settings.shopName || "Smart Shop"}</div>
+          ${settings.address ? `<div class="text-[10px]">${settings.address}</div>` : ""}
+          ${settings.phone ? `<div class="text-[10px]">Ph: ${settings.phone}</div>` : ""}
+          ${settings.gstin ? `<div class="text-[10px] font-bold">GSTIN: ${settings.gstin}</div>` : ""}
+        </div>
+        <div class="flex justify-between text-[10px] mb-1">
+          <span><strong>Bill:</strong> ${b.invoiceNo}</span>
+          <span>${b.dateDisplay}</span>
+        </div>
+        <div class="text-[10px] mb-2 pb-1 border-b border-dashed border-slate-400">
+          <div><strong>Cust:</strong> ${b.customerName} ${b.customerPhone ? `(${b.customerPhone})` : ""}</div>
+          <div><strong>Payment:</strong> ${b.paymentMode}</div>
+        </div>
+        <table class="w-full text-[10px] mb-2">
+          <thead><tr class="border-b border-slate-400"><th class="text-left pb-1">Item</th><th class="text-center pb-1">Qty</th><th class="text-right pb-1">Amt(₹)</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <div class="border-t border-dashed border-slate-400 pt-1.5 space-y-0.5 text-[10px]">
+          <div class="flex justify-between"><span>Taxable:</span><span>₹${(b.taxableTotal || 0).toFixed(2)}</span></div>
+          ${b.discountAmt > 0 ? `<div class="flex justify-between"><span>Discount:</span><span>-₹${b.discountAmt.toFixed(2)}</span></div>` : ""}
+          <div class="flex justify-between"><span>GST:</span><span>₹${(b.totalGst || 0).toFixed(2)}</span></div>
+          <div class="flex justify-between text-xs font-extrabold border-t border-slate-800 pt-1 mt-1">
+            <span>GRAND TOTAL:</span><span>₹${(b.grandTotal || 0).toFixed(2)}</span>
+          </div>
+        </div>
+        <div class="text-center text-[10px] mt-3 pt-2 border-t border-dashed border-slate-400">
+          ${settings.footerNote || "Thank you! Visit Again."}
+        </div>
+      `;
+      document.getElementById("receiptModal").classList.remove("hidden");
+    }
+
+    document.getElementById("closeReceiptBtn").addEventListener("click", () => document.getElementById("receiptModal").classList.add("hidden"));
+    document.getElementById("nextCustomerBtn").addEventListener("click", () => document.getElementById("receiptModal").classList.add("hidden"));
+    document.getElementById("printReceiptBtn").addEventListener("click", () => {
+      document.body.classList.remove("print-label");
+      document.body.classList.add("print-receipt");
+      window.print();
+      setTimeout(() => document.body.classList.remove("print-receipt"), 500);
+    });
+    document.getElementById("whatsappBtn").addEventListener("click", () => {
+      if (!activeReceiptBill) return;
+      const b = activeReceiptBill;
+      const phone = (b.customerPhone || "").replace(/\D/g, "");
+      const text = [
+        `*${settings.shopName}*`,
+        `Bill: ${b.invoiceNo} | ${b.dateDisplay}`,
+        `Customer: ${b.customerName}`,
+        `------------------`,
+        ...(b.items || []).map(i => `${i.name} x${i.qty} = ₹${(i.price * i.qty).toFixed(2)}`),
+        `------------------`,
+        `*Total: ₹${b.grandTotal.toFixed(2)}* (${b.paymentMode})`,
+        settings.footerNote || "Thank you!"
+      ].join("\n");
+      const url = phone.length >= 10
+        ? `https://wa.me/91${phone.slice(-10)}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(url, "_blank");
+    });
+
+    // =========================================================================
+    // 8. EMPLOYEE TODAY'S BILLS (READ-ONLY)
+    // =========================================================================
+    function renderEmployeeTodayBills() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const todayBills = bills.filter(b => (b.dateISO || "").slice(0, 10) === todayKey);
+      document.getElementById("empTodayCount").textContent = `${todayBills.length} Bills`;
+      const tbody = document.getElementById("empBillsTableBody");
+      tbody.innerHTML = "";
+      if (!todayBills.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Aaj koi bill nahi bana hai.</td></tr>`;
+        return;
+      }
+      todayBills.forEach(b => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50";
+        tr.innerHTML = `
+          <td class="px-4 py-2.5 mono font-bold text-indigo-700">${b.invoiceNo}</td>
+          <td class="px-3 py-2.5 text-slate-600">${b.dateDisplay}</td>
+          <td class="px-3 py-2.5 font-semibold">${b.customerName}</td>
+          <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100">${b.paymentMode}</span></td>
+          <td class="px-3 py-2.5 mono font-extrabold text-emerald-700">${formatINR(b.grandTotal)}</td>
+          <td class="px-4 py-2.5 text-right"><button type="button" class="view-btn px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold">Reprint</button></td>
+        `;
+        tr.querySelector(".view-btn").addEventListener("click", () => openReceiptModal(b));
+        tbody.appendChild(tr);
+      });
+    }
+
+    // =========================================================================
+    // 9. ADMIN INVENTORY & BARCODE LABELS
+    // =========================================================================
+    document.getElementById("genBarcodeBtn").addEventListener("click", () => {
+      document.getElementById("prodBarcode").value = "890" + String(Math.floor(1000000000 + Math.random() * 8999999999));
+    });
+
+    document.getElementById("invScanBtn").addEventListener("click", async () => {
+      if (invScanner) { await stopAllCameras(); return; }
+      if (typeof Html5Qrcode === "undefined") { showToast("Scanner library not loaded", "error"); return; }
+      document.getElementById("invCamBox").classList.remove("hidden");
+      invScanner = new Html5Qrcode("invQrReader");
+      try {
+        await invScanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 220, height: 110 } },
+          async (code) => {
+            document.getElementById("prodBarcode").value = code;
+            playBeep(true);
+            showToast(`Captured: ${code}`);
+            await stopAllCameras();
+          },
+          () => {}
+        );
+      } catch (e) {
+        showToast("Camera unavailable.", "error");
+        await stopAllCameras();
+      }
+    });
+    document.getElementById("invCamCloseBtn").addEventListener("click", stopAllCameras);
+
+    document.getElementById("productForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (currentRole !== "admin") return;
+      const editId = document.getElementById("prodEditId").value;
+      const payload = {
+        id: editId || "p" + Date.now(),
+        barcode: document.getElementById("prodBarcode").value.trim(),
+        name: document.getElementById("prodName").value.trim(),
+        category: document.getElementById("prodCategory").value.trim() || "General",
+        gst: parseFloat(document.getElementById("prodGst").value) || 0,
+        price: parseFloat(document.getElementById("prodPrice").value) || 0,
+        mrp: parseFloat(document.getElementById("prodMrp").value) || 0,
+        stock: parseInt(document.getElementById("prodStock").value, 10) || 0
+      };
+
+      if (editId) {
+        const idx = products.findIndex(p => p.id === editId);
+        if (idx !== -1) products[idx] = payload;
+        showToast("Product updated!");
+      } else {
+        products.unshift(payload);
+        showToast("Product added!");
+      }
+      resetProductForm();
+      await pushNode("products", products);
+      renderCurrentApp();
+    });
+
+    function resetProductForm() {
+      document.getElementById("productForm").reset();
+      document.getElementById("prodEditId").value = "";
+      document.getElementById("invFormTitle").textContent = "➕ Add New Product";
+      document.getElementById("cancelEditBtn").classList.add("hidden");
+    }
+    document.getElementById("cancelEditBtn").addEventListener("click", resetProductForm);
+    document.getElementById("invSearchInput").addEventListener("input", renderInventoryTable);
+
+    function renderInventoryTable() {
+      const q = document.getElementById("invSearchInput").value.trim().toLowerCase();
+      document.getElementById("invTotalCount").textContent = String(products.length);
+      const tbody = document.getElementById("inventoryTableBody");
+      tbody.innerHTML = "";
+
+      const filtered = products.filter(p => !q || p.name.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q));
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Koi product nahi mila. Left form se apna pehla product add karein.</td></tr>`;
+        return;
+      }
+
+      filtered.forEach(p => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50";
+        tr.innerHTML = `
+          <td class="px-3.5 py-2.5"><div class="font-bold text-slate-900">${p.name}</div><div class="text-[10px] text-indigo-600 font-semibold">${p.category}</div></td>
+          <td class="px-3 py-2.5 mono text-slate-600">${p.barcode}</td>
+          <td class="px-3 py-2.5 mono"><strong class="text-slate-900">₹${p.price}</strong> <span class="text-[10px] text-slate-400 line-through">₹${p.mrp}</span></td>
+          <td class="px-3 py-2.5 mono">${p.gst}%</td>
+          <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.stock <= 5 ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}">${p.stock}</span></td>
+          <td class="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+            <button type="button" class="lbl-btn px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold" title="Print Barcode Label">🏷</button>
+            <button type="button" class="edt-btn px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold">Edit</button>
+            <button type="button" class="del-btn px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold">✕</button>
+          </td>
+        `;
+        tr.querySelector(".lbl-btn").addEventListener("click", () => openBarcodeLabel(p));
+        tr.querySelector(".edt-btn").addEventListener("click", () => {
+          document.getElementById("prodEditId").value = p.id;
+          document.getElementById("prodBarcode").value = p.barcode;
+          document.getElementById("prodName").value = p.name;
+          document.getElementById("prodCategory").value = p.category;
+          document.getElementById("prodGst").value = String(p.gst);
+          document.getElementById("prodPrice").value = String(p.price);
+          document.getElementById("prodMrp").value = String(p.mrp);
+          document.getElementById("prodStock").value = String(p.stock);
+          document.getElementById("invFormTitle").textContent = "✏️ Edit Product";
+          document.getElementById("cancelEditBtn").classList.remove("hidden");
+        });
+        tr.querySelector(".del-btn").addEventListener("click", async () => {
+          products = products.filter(x => x.id !== p.id);
+          await pushNode("products", products);
+          renderCurrentApp();
+          showToast("Product deleted", "info");
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    function openBarcodeLabel(p) {
+      document.getElementById("labelShopName").textContent = settings.shopName || "Smart Shop";
+      document.getElementById("labelProdName").textContent = p.name;
+      document.getElementById("labelMrp").textContent = `MRP ₹${p.mrp}`;
+      document.getElementById("labelPrice").textContent = `₹${p.price}`;
+      try {
+        JsBarcode("#labelBarcodeSvg", p.barcode, { format: "CODE128", width: 2, height: 54, displayValue: true, fontSize: 13, margin: 6 });
+      } catch (e) {}
+      document.getElementById("barcodeModal").classList.remove("hidden");
+    }
+
+    document.getElementById("closeBarcodeBtn").addEventListener("click", () => document.getElementById("barcodeModal").classList.add("hidden"));
+    document.getElementById("closeBarcodeBtn2").addEventListener("click", () => document.getElementById("barcodeModal").classList.add("hidden"));
+    document.getElementById("printLabelBtn").addEventListener("click", () => {
+      document.body.classList.remove("print-receipt");
+      document.body.classList.add("print-label");
+      window.print();
+      setTimeout(() => document.body.classList.remove("print-label"), 500);
+    });
+
+    // =========================================================================
+    // 10. ADMIN SALES & REPORTS
+    // =========================================================================
+    document.getElementById("salesSearchInput").addEventListener("input", renderAdminReports);
+
+    function renderAdminReports() {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const todayBills = bills.filter(b => (b.dateISO || "").slice(0, 10) === todayKey);
+      const todaySales = todayBills.reduce((s, b) => s + (b.grandTotal || 0), 0);
+      const cashTotal = todayBills.filter(b => b.paymentMode === "Cash").reduce((s, b) => s + b.grandTotal, 0);
+      const onlineTotal = todayBills.filter(b => b.paymentMode !== "Cash").reduce((s, b) => s + b.grandTotal, 0);
+      const lowStock = products.filter(p => p.stock <= 5).length;
+
+      document.getElementById("kpiTodaySales").textContent = formatINR(todaySales);
+      document.getElementById("kpiTotalBills").textContent = String(bills.length);
+      document.getElementById("kpiPaySplit").textContent = `Cash ₹${Math.round(cashTotal)} | Online ₹${Math.round(onlineTotal)}`;
+      document.getElementById("kpiStockInfo").textContent = `${products.length} / ${lowStock}`;
+
+      const q = document.getElementById("salesSearchInput").value.trim().toLowerCase();
+      const filtered = bills.filter(b => !q || b.invoiceNo.toLowerCase().includes(q) || (b.customerName || "").toLowerCase().includes(q));
+      const tbody = document.getElementById("adminBillsTableBody");
+      tbody.innerHTML = "";
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Abhi koi bill record nahi hai.</td></tr>`;
+        return;
+      }
+      filtered.forEach(b => {
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-50";
+        tr.innerHTML = `
+          <td class="px-4 py-2.5 mono font-bold text-indigo-700">${b.invoiceNo}</td>
+          <td class="px-3 py-2.5 text-slate-600">${b.dateDisplay}</td>
+          <td class="px-3 py-2.5 font-semibold">${b.customerName}</td>
+          <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100">${b.paymentMode}</span></td>
+          <td class="px-3 py-2.5 mono font-extrabold text-emerald-700">${formatINR(b.grandTotal)}</td>
+          <td class="px-4 py-2.5 text-right whitespace-nowrap space-x-1">
+            <button type="button" class="reprint-btn px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold">View</button>
+            <button type="button" class="del-bill-btn px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold">✕</button>
+          </td>
+        `;
+        tr.querySelector(".reprint-btn").addEventListener("click", () => openReceiptModal(b));
+        tr.querySelector(".del-bill-btn").addEventListener("click", async () => {
+          bills = bills.filter(x => x.invoiceNo !== b.invoiceNo);
+          await pushNode("bills", bills);
+          renderAdminReports();
+          showToast(`Deleted ${b.invoiceNo}`, "info");
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    // =========================================================================
+    // 11. ADMIN SETTINGS, QR IMAGE COMPRESSION & PASSWORDS
+    // =========================================================================
+    let tempQrDataUrl = "";
+
+    function populateSettingsForm() {
+      document.getElementById("setShopName").value = settings.shopName || "";
+      document.getElementById("setShopPhone").value = settings.phone || "";
+      document.getElementById("setShopAddress").value = settings.address || "";
+      document.getElementById("setShopGstin").value = settings.gstin || "";
+      document.getElementById("setFooterNote").value = settings.footerNote || "";
+      document.getElementById("setAdminPass").value = settings.adminPassword || "admin123";
+      document.getElementById("setEmpPass").value = settings.employeePassword || "emp123";
+      document.getElementById("firebaseUrlDisplay").textContent = FIREBASE_DB_URL;
+
+      tempQrDataUrl = settings.paymentQrImage || "";
+      renderSettingsQrPreview();
+    }
+
+    function renderSettingsQrPreview() {
+      const box = document.getElementById("settingsQrPreviewBox");
+      const remBtn = document.getElementById("removeQrBtn");
+      if (tempQrDataUrl) {
+        box.innerHTML = `<img src="${tempQrDataUrl}" alt="Uploaded QR" class="w-full h-full object-contain p-1 bg-white" />`;
+        remBtn.classList.remove("hidden");
+      } else {
+        box.innerHTML = `<span class="text-xs text-slate-400 text-center px-2">No QR Image Uploaded</span>`;
+        remBtn.classList.add("hidden");
+      }
+    }
+
+    // Compress uploaded QR image on offscreen canvas (max 500px) for fast Firebase RTDB sync
+    document.getElementById("qrFileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 500;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+          }
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const g = c.getContext("2d");
+          g.fillStyle = "#ffffff";
+          g.fillRect(0, 0, w, h);
+          g.drawImage(img, 0, 0, w, h);
+          tempQrDataUrl = c.toDataURL("image/jpeg", 0.82);
+          renderSettingsQrPreview();
+          showToast("QR image ready! Click 'Save All Settings' to sync.");
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById("removeQrBtn").addEventListener("click", () => {
+      tempQrDataUrl = "";
+      document.getElementById("qrFileInput").value = "";
+      renderSettingsQrPreview();
+    });
+
+    document.getElementById("forceSyncBtn").addEventListener("click", () => pullAllFromFirebase(false));
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      if (currentRole !== "admin") return;
+      const admP = document.getElementById("setAdminPass").value.trim();
+      const empP = document.getElementById("setEmpPass").value.trim();
+      if (admP.length < 3 || empP.length < 3) {
+        showToast("Passwords kam se kam 3 characters ke hone chahiye.", "error");
+        return;
+      }
+      settings.shopName = document.getElementById("setShopName").value.trim() || "My Smart Shop";
+      settings.phone = document.getElementById("setShopPhone").value.trim();
+      settings.address = document.getElementById("setShopAddress").value.trim();
+      settings.gstin = document.getElementById("setShopGstin").value.trim().toUpperCase();
+      settings.footerNote = document.getElementById("setFooterNote").value.trim() || "Thank you! Visit Again.";
+      settings.adminPassword = admP;
+      settings.employeePassword = empP;
+      settings.paymentQrImage = tempQrDataUrl;
+
+      await pushNode("settings", settings);
+      updateBrandText();
+      renderCart();
+      showToast("Settings, QR & Passwords saved to Firebase!");
+    });
+
+    // =========================================================================
+    // 12. BOOT
+    // =========================================================================
+    window.onload = async function () {
+      loadLocal();
+      updateBrandText();
+      await pullAllFromFirebase(true);
+    };
+  </script>
+</body>
+</html>
